@@ -1,0 +1,1759 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>長照服務排程計算機 - Vibe Coder 專案</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 html2canvas 函式庫，用於生成 JPG 截圖 -->
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+
+    <style>
+        /* 確保表格在小螢幕上可以橫向滾動 */
+        .scroll-container {
+            overflow-x: auto;
+        }
+        /* 讓表格欄位更具彈性 */
+        .schedule-table th, .schedule-table td {
+            min-width: 150px; /* 增加寬度 */
+            vertical-align: top;
+            padding: 8px;
+        }
+        /* 隱藏原生箭頭 */
+        input[type="number"]::-webkit-inner-spin-button, 
+        input[type="number"]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+        /* 美化滾動時固定的元素 */
+        .sticky-col {
+            position: sticky;
+            left: 0;
+            z-index: 10;
+            background-color: #eef2ff; /* 淺靛藍背景 */
+            box-shadow: 2px 0 5px -2px rgba(0,0,0,0.1);
+            text-align: center;
+            color: #1f2937; /* 時段編號文字顏色設為深灰色/黑色 */
+        }
+        .time-input {
+            width: 100%;
+            padding: 4px;
+            text-align: center;
+        }
+        /* 碼別搜索結果的樣式 */
+        .search-results {
+            position: absolute;
+            z-index: 20;
+            background: white;
+            border: 1px solid #ddd;
+            width: 100%;
+            max-height: 200px;
+            overflow-y: auto;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .search-results div {
+            padding: 8px;
+            cursor: pointer;
+            border-bottom: 1px solid #eee;
+        }
+        .search-results div:hover {
+            background-color: #f3f4f6;
+        }
+        .search-results .code-zf {
+            color: #ef4444; /* text-red-500 */
+        }
+        
+        /* 服務組層級的控制按鈕 (滑鼠懸停顯示，減少視覺干擾) */
+        .group-controls {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            display: flex;
+            gap: 4px;
+            opacity: 0;
+            transition: opacity 0.2s;
+            z-index: 15;
+        }
+        .service-group:hover .group-controls {
+            opacity: 1;
+        }
+        
+        /* 區塊 IV 儀表板樣式 */
+        #summary-fixed-bar {
+            position: sticky;
+            bottom: 0;
+            background-color: #f7f7f7;
+            border-top: 2px solid #e5e7eb;
+            z-index: 50;
+        }
+        .summary-item {
+            padding: 8px 16px;
+            border-right: 1px solid #e5e7eb;
+        }
+        .summary-item:last-child {
+            border-right: none;
+        }
+        /* Report table specific styles */
+        .report-table th, .report-table td {
+            border: 1px solid #d1d5db; /* gray-300 */
+            padding: 8px;
+            text-align: center;
+        }
+        .report-table thead th {
+            background-color: #e5e7eb; /* gray-200 */
+        }
+        .report-table .fixed-label {
+            background-color: #f3f4f6; /* gray-100 */
+            font-weight: 600;
+            text-align: left;
+            min-width: 150px;
+        }
+        .report-input {
+            width: 100%;
+            padding: 4px;
+            font-size: 0.75rem; /* text-xs */
+            border: 1px solid #e5e7eb;
+            border-radius: 4px;
+        }
+        .report-textarea {
+            resize: none; /* 禁止用戶手動調整大小 */
+            min-height: 40px;
+            overflow: hidden; /* 隱藏捲軸，讓 JS 控制高度 */
+        }
+
+        /* 專門為列印報表設計的樣式 */
+        @media print {
+            body {
+                font-family: 'Noto Sans TC', sans-serif;
+                margin: 0;
+                padding: 0;
+            }
+            .print-container {
+                width: 210mm; /* A4 寬度 */
+                min-height: 297mm; /* A4 高度 */
+                box-shadow: none;
+            }
+            .report-table {
+                font-size: 10pt;
+                width: 100%;
+                table-layout: fixed; /* 確保表格佈局穩定 */
+                border-collapse: collapse;
+            }
+            .report-table th, .report-table td {
+                border: 1px solid #000;
+                padding: 5px;
+                vertical-align: top;
+            }
+            /* 隱藏按鈕和其他非報表元素 */
+            .no-print {
+                display: none;
+            }
+        }
+
+    </style>
+</head>
+<body class="bg-gray-100 font-sans p-4 md:p-8">
+
+    <h1 class="text-3xl font-bold text-indigo-700 mb-6 border-b-2 pb-2 no-print">長照額度計算機 - 服務排程與輸出模組</h1>
+
+    <!-- 區塊 I: 基本資料與 CMS 設定 -->
+    <div id="basic-info-section" class="bg-white p-6 rounded-xl shadow-lg mb-8 no-print">
+        <h2 class="text-xl font-semibold text-gray-800 mb-4">I. 基本資料：個案屬性與額度設定</h2>
+        
+        <!-- 區塊 I-A: 屬性設定 (用於碼別篩選) -->
+        <div id="user-attribute" class="flex flex-wrap gap-6 border-b pb-4 mb-4">
+            <label class="inline-flex items-center">
+                <input type="radio" name="attribute" value="獨居" class="form-radio h-4 w-4 text-indigo-600" checked onchange="updateScheduleFiltering(this.value)">
+                <span class="ml-2 text-gray-700">獨居 (BA)</span>
+            </label>
+            <label class="inline-flex items-center">
+                <input type="radio" name="attribute" value="一般" class="form-radio h-4 w-4 text-indigo-600" onchange="updateScheduleFiltering(this.value)">
+                <span class="ml-2 text-gray-700">一般 (BA, GA)</span>
+            </label>
+            <label class="inline-flex items-center">
+                <input type="radio" name="attribute" value="已申請外看" class="form-radio h-4 w-4 text-indigo-600" onchange="updateScheduleFiltering(this.value)">
+                <span class="ml-2 text-gray-700">已申請外看 (GA, SC)</span>
+            </label>
+            <p class="w-full mt-2 text-sm text-yellow-600">選擇屬性後，下方表格的**服務選項**會自動篩選可用的補助碼別。</p>
+        </div>
+
+        <!-- 區塊 I-B: CMS 與福利身份 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="flex flex-col">
+                <label for="cms-level" class="text-sm font-medium text-gray-700 mb-1">CMS 等級</label>
+                <select id="cms-level" class="p-2 border border-gray-300 rounded-lg">
+                    <option value="Cms2">Cms 2 (10,020 元)</option>
+                    <option value="Cms3">Cms 3 (15,950 元)</option>
+                    <option value="Cms4">Cms 4 (24,100 元)</option>
+                    <option value="Cms5">Cms 5 (28,070 元)</option>
+                    <option value="Cms6">Cms 6 (36,180 元)</option>
+                    <!-- 實際應包含 Cms 7, 8 及 GA/SC 年額度，此處僅作基礎範例 -->
+                </select>
+            </div>
+            <div class="flex flex-col">
+                <label for="welfare-status" class="text-sm font-medium text-gray-700 mb-1">長照福利身份</label>
+                <select id="welfare-status" class="p-2 border border-gray-300 rounded-lg">
+                    <option value="first">第一類 (低收入戶, 0% 自費)</option>
+                    <option value="second">第二類 (中低收入戶, 5% 自費)</option>
+                    <option value="third" selected>第三類 (一般戶, 16% 自費)</option>
+                    <option value="selfpay">全自費 (100% 自費)</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <!-- 區塊 II: 一週使用分配表 (核心模組) -->
+    <div class="bg-white p-6 rounded-xl shadow-lg mb-8 no-print">
+        <div class="flex justify-between items-center mb-4">
+            <h2 class="text-xl font-semibold text-gray-800">II. 一週服務分配表 (請在格內填寫排程)</h2>
+            <!-- Q3: 帶入測試碼別按鈕 -->
+            <button onclick="loadTestSchedule()" class="px-3 py-1 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition duration-150 shadow-md text-sm">
+                帶入測試碼別
+            </button>
+        </div>
+
+        <div class="scroll-container">
+            <table class="schedule-table w-full border-collapse border border-gray-300">
+                <thead>
+                    <tr class="bg-indigo-600 text-white text-sm">
+                        <th class="sticky-col border border-indigo-700 p-2 w-[100px]">時段編號</th>
+                        <th class="border border-indigo-700 p-2">星期一</th>
+                        <th class="border border-indigo-700 p-2">星期二</th>
+                        <th class="border border-indigo-700 p-2">星期三</th>
+                        <th class="border border-indigo-700 p-2">星期四</th>
+                        <th class="border border-indigo-700 p-2">星期五</th>
+                        <th class="border border-indigo-700 p-2">星期六</th>
+                        <th class="border border-indigo-700 p-2">星期日</th>
+                    </tr>
+                </thead>
+                <tbody id="schedule-body">
+                    <!-- 時段內容會由 JS 產生 -->
+                </tbody>
+            </table>
+        </div>
+        
+        <!-- 新增時段按鈕 -->
+        <button id="add-timeslot-btn" class="mt-4 px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition duration-150 shadow-md">
+            + 增加新的時段
+        </button>
+    </div>
+
+    <!-- 區塊 III: 月使用碼別統計 (即時計算結果) -->
+    <div id="monthly-usage-section" class="bg-white p-6 rounded-xl shadow-lg mb-8 no-print">
+        <h2 class="text-xl font-semibold text-gray-800 mb-4">III. 月使用碼別統計 (即時計算結果)</h2>
+        <div id="monthly-usage-content" class="text-sm space-y-2">
+            <!-- 計算結果會在這裡動態顯示 (例如 BA02: 5*4.5 = 23 支) -->
+            <p class="text-gray-500">請填寫排程以查看結果...</p>
+        </div>
+    </div>
+    
+    <!-- 區塊 V: 輸出與報表 -->
+    <div id="output-section" class="bg-white p-6 rounded-xl shadow-lg mb-20 no-print">
+        <h2 class="text-xl font-semibold text-gray-800 mb-4">V. 照顧計畫與報表輸出</h2>
+        
+        <!-- 5-1 照顧計劃支數設定 -->
+        <div class="border-b pb-4 mb-4">
+            <h3 class="text-lg font-medium text-gray-700 mb-3">5-1 照顧計劃支數設定 (文字稿生成)</h3>
+            <div id="care-plan-inputs" class="space-y-4">
+                <!-- 模擬範例的動態生成區塊 -->
+                <div id="dynamic-plan-inputs">
+                    <!-- 內容會由 JS 根據計算結果動態生成 -->
+                </div>
+            </div>
+            
+            <h4 class="text-md font-semibold mt-6 mb-2">複製區 (最終文字稿)</h4>
+            <textarea id="final-care-plan-output" rows="8" class="w-full p-3 border border-gray-300 rounded-lg bg-gray-50 text-sm" readonly>
+BA02*23 (一週五天，周一到週五。協助個案換尿布)
+BA05*23 (一週五天，周一到週五。午餐餐食照顧)
+BA20*45 (一週五天，周一到週五。陪伴服務，帶個案在樓下散步運動)
+BA16*23 (一週五天，周一到週五。協助代購晚餐)
+            </textarea>
+            <button onclick="copyToClipboard('final-care-plan-output')" class="mt-2 px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 transition duration-150 shadow-md">
+                複製文字 (一鍵貼上)
+            </button>
+        </div>
+
+        <!-- 5-2 報表輸出 - 重構後的排版 -->
+        <div>
+            <h3 class="text-lg font-medium text-gray-700 mb-3">5-2 報表輸出 (下載)</h3>
+            
+            <!-- 單位版報表區塊 -->
+            <div id="unit-report-block" class="mb-8 p-4 border rounded-lg bg-gray-50">
+                <h4 class="font-semibold text-lg text-gray-800 mb-3">單位版報表 (僅排程資訊)</h4>
+                
+                <p class="text-xs text-gray-600 mb-3">生成包含碼別、支數和服務時間的表格報表，用於內部行政或核銷。</p>
+                
+                <!-- 生成按鈕 -->
+                <button onclick="displayReport('unit')" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition duration-150 shadow-md">
+                    生成單位版表格
+                </button>
+                
+                <!-- 下載按鈕 (直接放在生成按鈕下方) -->
+                <div class="mt-4 text-xs flex space-x-2">
+                    <button onclick="downloadReport('unit', 'pdf')" class="px-3 py-1 bg-gray-300 text-gray-800 rounded-md">下載 PDF</button>
+                    <button onclick="downloadReport('unit', 'csv')" class="px-3 py-1 bg-gray-300 text-gray-800 rounded-md">下載 CSV</button>
+                    <button onclick="downloadReport('unit', 'jpg')" class="px-3 py-1 bg-gray-300 text-gray-800 rounded-md">下載 JPG</button>
+                </div>
+            </div>
+            
+            <!-- 家屬版報表區塊 -->
+            <div id="family-report-block" class="mb-8 p-4 border rounded-lg bg-gray-50">
+                <h4 class="font-semibold text-lg text-gray-800 mb-3">家屬版報表 (含居服員/服務內容)</h4>
+
+                <!-- 居服員/服務內容輸入提示 (已移除之前的單一輸入框，但保留了空間) -->
+                <p class="text-xs text-yellow-600 mb-2 font-medium">注意：居服員和服務內容欄位會在下方表格**預覽區**的每個時段/服務項目旁顯示，供您填寫和下載！</p>
+
+                <!-- 生成按鈕 -->
+                <button onclick="displayReport('family')" class="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition duration-150 shadow-md">
+                    生成家屬版表格
+                </button>
+                
+                <!-- 下載按鈕 (直接放在生成按鈕下方) -->
+                 <div class="mt-4 text-xs flex space-x-2">
+                    <button onclick="downloadReport('family', 'pdf')" class="px-3 py-1 bg-gray-300 text-gray-800 rounded-md">下載 PDF</button>
+                    <button onclick="downloadReport('family', 'csv')" class="px-3 py-1 bg-gray-300 text-gray-800 rounded-md">下載 CSV</button>
+                    <button onclick="downloadReport('family', 'jpg')" class="px-3 py-1 bg-gray-300 text-gray-800 rounded-md">下載 JPG</button>
+                </div>
+            </div>
+
+            <!-- 報表預覽區 (單一預覽區) -->
+            <h3 class="text-lg font-medium text-gray-700 mt-6 mb-3">5-2 報表預覽區</h3>
+            <div id="report-preview" class="bg-white p-4 border border-gray-300 rounded-lg overflow-x-auto">
+                <p class="text-gray-500 text-sm">點擊上方的「生成表格」按鈕以預覽報表。</p>
+            </div>
+        </div>
+    </div>
+    
+    <!-- 區塊 IV: 額度試算 (固定在底部) -->
+    <div id="summary-fixed-bar" class="w-full shadow-2xl mt-8 no-print">
+        <div class="p-4 flex justify-around text-center">
+            <div class="summary-item">
+                <p class="text-xs text-gray-600">BA 月可使用額度</p>
+                <p id="total-ba-limit" class="text-lg font-bold text-gray-800">24,100</p>
+            </div>
+            <div class="summary-item">
+                <p class="text-xs text-gray-600">BA 月使用額度</p>
+                <p id="used-ba-amount" class="text-lg font-bold text-gray-800">0</p>
+            </div>
+            <div class="summary-item bg-indigo-100 rounded-lg p-2">
+                <p class="text-xs text-indigo-700 font-semibold">BA 月剩餘額度</p>
+                <p id="remaining-ba-amount" class="text-xl font-extrabold text-indigo-700">24,100</p>
+            </div>
+            <div class="summary-item">
+                <p class="text-xs text-gray-600">BA 總自費</p>
+                <p id="total-self-pay-ba" class="text-lg font-bold text-gray-800">0</p>
+            </div>
+            <div class="summary-item bg-red-100 rounded-lg p-2">
+                <p class="text-xs text-red-700 font-semibold">全自費 (總計)</p>
+                <p id="total-pure-self-pay" class="text-xl font-extrabold text-red-700">0</p>
+            </div>
+        </div>
+    </div>
+    
+    <!-- 複製文字到剪貼簿的輔助函式 -->
+    <script>
+        function copyToClipboard(elementId) {
+            const element = document.getElementById(elementId);
+            if (!element) return;
+            
+            // 由於在 iFrame 環境中 navigator.clipboard 可能受限，使用 document.execCommand
+            element.select();
+            element.setSelectionRange(0, 99999); // For mobile devices
+            try {
+                const successful = document.execCommand('copy');
+                const msg = successful ? '複製成功！' : '複製失敗，請手動複製。';
+                updateCopyStatus(msg, 'paste');
+            } catch (err) {
+                updateCopyStatus('複製失敗，請手動複製。', 'info');
+            }
+        }
+    </script>
+    
+    <script>
+        // =========================================================================
+        // 1. 常量與輔助函式 
+        // =========================================================================
+
+        const BA_CMS_LIMITS = {
+            'Cms2': 10020, 'Cms3': 15950, 'Cms4': 24100, 
+            'Cms5': 28070, 'Cms6': 36180, 'Cms7': 48510, 'Cms8': 50400
+        };
+        const WELFARE_SELF_PAY_RATE = {
+            'first': 0,     // 低收入戶
+            'second': 0.05, // 中低收入戶
+            'third': 0.16,  // 一般戶
+            'selfpay': 1.0   // 全自費
+        };
+        const DAYS_OF_WEEK = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
+        let timeslotIndex = 0;
+        let currentCopiedGroupData = null; // 用於複製/貼上 '組' 資料
+
+        /**
+         * 顯示右下角的操作提示
+         */
+        function updateCopyStatus(message, type = 'info') {
+            const alertBox = document.getElementById('copy-status');
+            if (!alertBox) return; // 修正: 確保元素存在
+            
+            alertBox.textContent = message;
+            alertBox.classList.remove('hidden', 'bg-blue-500', 'bg-purple-500', 'bg-yellow-500', 'bg-green-500');
+
+            switch (type) {
+                case 'copy':
+                    alertBox.classList.add('bg-purple-500');
+                    break;
+                case 'paste':
+                    alertBox.classList.add('bg-green-500');
+                    break;
+                case 'clear':
+                    alertBox.classList.add('bg-yellow-500');
+                    break;
+                default:
+                    alertBox.classList.add('bg-blue-500');
+            }
+            alertBox.classList.remove('hidden');
+            setTimeout(() => {
+                alertBox.classList.add('hidden');
+            }, 3000);
+        }
+        
+        // 輔助函式：將 CSV 的 TRUE/FALSE 字串轉換為布林值
+        const parseBool = (val) => val === 'TRUE' || val === 'true';
+        
+        // 從用戶提供的 CSV 數據中解析並建立 SERVICE_CODES
+        const CSV_DATA = `碼別,單價,是否為輔助碼別,補助單價,是否產生自費,自費費用,同一時段只能使用一次,獨居是否可以使用,一般是否可以使用,已申請外看是否可以使用
+BA01 基本身體清潔,260,TRUE,260,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA02 基本日常照顧,195,TRUE,195,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA03 測量生命徵象,35,TRUE,35,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA04 協助餵食或灌食,130,TRUE,130,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA05 餐食照顧(一般),130,TRUE,130,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA07 協助沐浴及洗頭,325,TRUE,325,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA08 足部照護,500,TRUE,500,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA10 翻身拍背,155,TRUE,155,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA11 肢體關節活動,195,TRUE,195,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA12 協助上(下)樓梯,130,TRUE,130,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA13 陪同外出,195,TRUE,195,FALSE,0,FALSE,TRUE,TRUE,FALSE
+BA14 陪同就醫,685,TRUE,685,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA15-1 家務協助(自用),195,TRUE,195,FALSE,0,FALSE,TRUE,TRUE,FALSE
+BA15-2 家務協助(共用),195,TRUE,97.5,TRUE,97,FALSE,TRUE,TRUE,FALSE
+BA16-1 代購服務(自用),130,TRUE,130,FALSE,0,FALSE,TRUE,TRUE,FALSE
+BA16-1 代購服務(共用),130,TRUE,65,TRUE,65,FALSE,TRUE,TRUE,FALSE
+BA17c 管路 (尿 管、鼻 胃管)清潔,50,TRUE,50,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA17d1 血糖機驗血糖,50,TRUE,50,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA17d2 甘油球通便,50,TRUE,50,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA17e 依指示置入藥盒,50,TRUE,50,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA18 安全看視,200,TRUE,200,FALSE,0,FALSE,TRUE,TRUE,FALSE
+BA20 陪伴服務,175,TRUE,175,FALSE,0,FALSE,TRUE,TRUE,FALSE
+BA23 協助洗頭,200,TRUE,200,FALSE,0,TRUE,TRUE,TRUE,FALSE
+BA24 協助排泄,220,TRUE,220,FALSE,0,TRUE,TRUE,TRUE,FALSE
+GA09 居家喘息服務,770,TRUE,770,FALSE,0,FALSE,FALSE,TRUE,TRUE
+SC09 居家短照服務,770,TRUE,770,FALSE,0,FALSE,FALSE,FALSE,TRUE
+ZF01 基本身體清潔(自費),260,FALSE,0,TRUE,260,TRUE,TRUE,TRUE,TRUE
+ZF02 基本日常照顧(自費),195,FALSE,0,TRUE,195,TRUE,TRUE,TRUE,TRUE
+ZF03 測量生命徵象(自費),35,FALSE,0,TRUE,35,TRUE,TRUE,TRUE,TRUE
+ZF04 協助餵食或灌食(自費),130,FALSE,0,TRUE,130,TRUE,TRUE,TRUE,TRUE
+ZF05 餐食照顧(自費),130,FALSE,0,TRUE,130,TRUE,TRUE,TRUE,TRUE
+ZF07 協助沐浴及洗頭(自費),325,FALSE,0,TRUE,325,TRUE,TRUE,TRUE,TRUE
+ZF08 足部照護(自費),500,FALSE,0,TRUE,500,TRUE,TRUE,TRUE,TRUE
+ZF10 翻身拍背(自費),155,FALSE,0,TRUE,155,TRUE,TRUE,TRUE,TRUE
+ZF11 肢體關節活動(自費),195,FALSE,0,TRUE,195,TRUE,TRUE,TRUE,TRUE
+ZF12 協助上(下)樓梯(自費),130,FALSE,0,TRUE,130,TRUE,TRUE,TRUE,TRUE
+ZF13 陪同外出(自費),195,FALSE,0,TRUE,195,FALSE,TRUE,FALSE,FALSE
+ZF14 陪同就醫(自費),685,FALSE,0,TRUE,685,TRUE,TRUE,TRUE,TRUE
+ZF15-1 家務協助(自用)(自費),195,FALSE,0,TRUE,195,FALSE,TRUE,FALSE,FALSE
+ZF15-2 家務協助(共用)(自費),195,FALSE,0,TRUE,195,FALSE,TRUE,FALSE,FALSE
+ZF16-1 代購服務(自用)(自費),130,FALSE,0,TRUE,130,FALSE,TRUE,FALSE,FALSE
+ZF16-1 代購服務(共用)(自費),130,FALSE,0,TRUE,130,FALSE,TRUE,FALSE,FALSE
+ZF17c 管路 (尿 管、鼻 胃管)清潔(自費),50,FALSE,0,TRUE,50,TRUE,TRUE,TRUE,TRUE
+ZF17d1 血糖機驗血糖(自費),50,FALSE,0,TRUE,50,TRUE,TRUE,TRUE,TRUE
+ZF17d2 甘油球通便(自費),50,FALSE,0,TRUE,50,TRUE,TRUE,TRUE,TRUE
+ZF17e 依指示置入藥盒(自費),50,FALSE,0,TRUE,50,TRUE,TRUE,TRUE,TRUE
+ZF18 安全看視(自費),200,FALSE,0,TRUE,200,FALSE,TRUE,FALSE,FALSE
+ZF20 陪伴服務(自費),175,FALSE,0,TRUE,175,FALSE,TRUE,FALSE,FALSE
+ZF23 協助洗頭(自費),200,FALSE,0,TRUE,200,TRUE,TRUE,TRUE,TRUE
+ZF24 協助排泄(自費),220,FALSE,0,TRUE,220,TRUE,TRUE,TRUE,TRUE
+ZFGA09 居家喘息服務(自費GA),770,FALSE,0,TRUE,770,FALSE,FALSE,TRUE,TRUE
+ZFSC09 居家短照服務(自費SC),770,FALSE,0,TRUE,770,FALSE,FALSE,FALSE,TRUE`;
+        
+        const SERVICE_CODES = (() => {
+            const lines = CSV_DATA.trim().split('\n').slice(1); // 忽略標題行
+            return lines.map(line => {
+                const parts = line.split(',');
+                // 必須確保 parts 至少有 10 個元素
+                if (parts.length < 10) {
+                     // 修正錯誤：為缺失欄位的行補上 FALSE
+                     while(parts.length < 10) parts.push('FALSE');
+                }
+                
+                const [fullCodeName, price, isSubsidy, subsidyPrice, isPureSelfPay, pureSelfPayAmount, singleUse, canUseSolo, canUseGeneral, canUseForeign] = parts;
+                
+                const [id, ...nameParts] = fullCodeName.split(' ');
+                const name = nameParts.join(' ');
+
+                return {
+                    id: id.trim(),
+                    name: name.trim(),
+                    price: parseFloat(price),
+                    subsidy: parseBool(isSubsidy), // 是否為輔助碼別 (計入 BA 額度)
+                    subsidyPrice: parseFloat(subsidyPrice), // 補助單價
+                    generatesPureSelfPay: parseBool(isPureSelfPay), // 是否產生自費 (固定費用)
+                    pureSelfPayAmount: parseFloat(pureSelfPayAmount), // 自費費用
+                    singleUse: parseBool(singleUse), // 單次使用鎖定
+                    canUseSolo: parseBool(canUseSolo), // 獨居是否可以使用
+                    canUseGeneral: parseBool(canUseGeneral), // 一般是否可以使用
+                    canUseForeign: parseBool(canUseForeign) // 已申請外看是否可以使用
+                };
+            }).filter(code => code !== null); // 移除解析失敗的行
+        })();
+
+        // =========================================================================
+        // 2. 核心邏輯函式 (計算、更新與篩選)
+        // =========================================================================
+
+        /**
+         * 根據使用者屬性過濾服務碼別 
+         */
+        function getFilteredCodes(query = '') {
+            const currentAttribute = document.querySelector('input[name="attribute"]:checked').value;
+            const lowerQuery = query.toLowerCase();
+
+            const filteredCodes = SERVICE_CODES.filter(code => {
+                let meetsAttribute = false;
+
+                if (currentAttribute === '獨居') {
+                    meetsAttribute = code.canUseSolo;
+                } else if (currentAttribute === '一般') {
+                    meetsAttribute = code.canUseGeneral;
+                } else if (currentAttribute === '已申請外看') {
+                    meetsAttribute = code.canUseForeign;
+                }
+
+                // 檢查查詢字串是否匹配
+                const matchesQuery = !query || code.id.toLowerCase().includes(lowerQuery) || code.name.toLowerCase().includes(lowerQuery);
+                
+                return meetsAttribute && matchesQuery;
+            });
+            return filteredCodes.sort((a, b) => a.id.localeCompare(b.id));
+        }
+
+        // 屬性變更時，觸發所有搜索框的篩選更新
+        function updateScheduleFiltering(newAttribute) {
+            document.querySelectorAll('.code-text-input').forEach(input => {
+                // 模擬 input 事件，觸發搜索框的內容更新
+                input.dispatchEvent(new Event('input', { bubbles: true })); 
+            });
+            
+            // 修正: 改為使用 updateCopyStatus，並加入 Null 檢查
+            updateCopyStatus(`屬性已變更為 ${newAttribute}，服務碼別清單已更新。`, 'paste'); 
+        }
+
+
+        /**
+         * 讀取排程表格數據並計算月使用量
+         */
+        function calculateAllUsage() {
+            const usage = {}; // 存儲 { 'BA02': { weeklyCount: 總週支數, monthlyCount: 月支數, monthlyAmount: 月金額, codeDetail: codeDetail, dailyCounts: [count, count, ...]}, ... }
+            let totalBAMonthlyAmount = 0;
+            let totalPureSelfPay = 0;
+
+            // 初始化 usage 結構，包含每日計數
+            SERVICE_CODES.forEach(code => {
+                usage[code.id] = { 
+                    weeklyCount: 0, 
+                    monthlyCount: 0, 
+                    monthlyAmount: 0, 
+                    codeDetail: code,
+                    dailyCounts: Array(7).fill(0), // 星期一到星期日
+                    dailyTimes: Array(7).fill({timeRange: '', duration: ''}) // 每個時段的每日時間
+                };
+            });
+            
+            // 1. 遍歷排程表格
+            document.querySelectorAll('#schedule-body > tr').forEach(row => {
+                const timeslotNumMatch = row.querySelector('.sticky-col').textContent.match(/時段 (\d+)/);
+                if (!timeslotNumMatch) return;
+                const currentTimeslotId = `ts-${timeslotNumMatch[1]}`;
+
+                DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                    const currentDayCell = document.getElementById(`day-cell-${currentTimeslotId}-${dayIndex}`);
+                    if (!currentDayCell) return;
+                    
+                    const startTime = currentDayCell.querySelector('.start-time-input').value;
+                    const endTime = currentDayCell.querySelector('#end-time-' + currentTimeslotId + '-' + dayIndex).value;
+                    const duration = currentDayCell.querySelector('#duration-input-' + currentTimeslotId + '-' + dayIndex).value;
+                    const timeData = {timeRange: startTime && endTime ? `${startTime}-${endTime}` : '', duration: duration};
+
+                    
+                    currentDayCell.querySelectorAll('.service-group').forEach(group => {
+                        const codeId = group.querySelector('.code-hidden-input').value;
+                        const count = parseInt(group.querySelector('input[type="number"]').value) || 0;
+                        
+                        if (!codeId || count <= 0) return;
+
+                        if (usage[codeId]) {
+                            usage[codeId].weeklyCount += count;
+                            usage[codeId].dailyCounts[dayIndex] += count;
+                            // 紀錄時間，方便報表查找
+                            usage[codeId].dailyTimes[dayIndex] = timeData;
+                        }
+                    });
+                });
+            });
+
+
+            // 2. 計算月支數和月金額 (重點：*4.5 無條件進位)
+            for (const codeId in usage) {
+                const item = usage[codeId];
+                if (item.weeklyCount === 0) continue; // 跳過沒有使用的碼別
+                
+                // 月支數: 週支數 * 4.5 無條件進位
+                const monthlyCount = Math.ceil(item.weeklyCount * 4.5);
+                item.monthlyCount = monthlyCount;
+
+                let codeMonthlyAmount = 0;
+
+                // 碼別單價計算 (使用補助單價 或 單價)
+                if (item.codeDetail.subsidy) {
+                    // 計入 BA 補助額度 (使用 subsidyPrice)
+                    codeMonthlyAmount = monthlyCount * item.codeDetail.subsidyPrice;
+                    totalBAMonthlyAmount += codeMonthlyAmount;
+                } else if (item.codeDetail.id.startsWith('ZF')) {
+                    // ZF 碼 (純自費)，使用 pureSelfPayAmount
+                    codeMonthlyAmount = monthlyCount * item.codeDetail.pureSelfPayAmount;
+                    totalPureSelfPay += codeMonthlyAmount;
+                }
+                
+                item.monthlyAmount = codeMonthlyAmount;
+            }
+
+            // 3. 執行 CMS 額度與自費計算 (簡化邏輯)
+            const cmsLevel = document.getElementById('cms-level').value;
+            const welfareStatus = document.getElementById('welfare-status').value;
+            
+            const baLimit = BA_CMS_LIMITS[cmsLevel] || 0;
+            const selfPayRate = WELFARE_SELF_PAY_RATE[welfareStatus] || 0;
+            
+            let usedBAMonthlyAmount = totalBAMonthlyAmount;
+            let totalSubsidyAmount = 0;
+            let totalBAPureSelfPay = 0; // BA 碼超額自費
+            
+            // 檢查是否超額
+            if (totalBAMonthlyAmount > baLimit) {
+                const overLimit = totalBAMonthlyAmount - baLimit;
+                usedBAMonthlyAmount = baLimit; // 實際補助額度內金額
+                totalBAPureSelfPay = overLimit; // 超額部分轉為 BA 純自費
+            }
+
+            // 補助額度內自費計算
+            const subsidizedSelfPay = usedBAMonthlyAmount * selfPayRate;
+            
+            // 總自費 (包括補助內自費、超額自費、ZF 純自費)
+            const finalTotalSelfPay = subsidizedSelfPay + totalBAPureSelfPay + totalPureSelfPay;
+
+            // 4. 更新 UI 區塊 III (月使用統計)
+            updateMonthlyUsageUI(usage);
+            
+            // 5. 更新 UI 區塊 V (照顧計劃描述)
+            updateCarePlanInputs(usage);
+            
+            // 6. 更新 UI 區塊 IV (額度儀表板 - 簡化更新)
+            document.getElementById('total-ba-limit').textContent = baLimit.toLocaleString();
+            document.getElementById('used-ba-amount').textContent = Math.round(totalBAMonthlyAmount).toLocaleString();
+            document.getElementById('remaining-ba-amount').textContent = Math.round(baLimit - totalBAMonthlyAmount).toLocaleString();
+            document.getElementById('total-self-pay-ba').textContent = Math.round(subsidizedSelfPay + totalBAPureSelfPay).toLocaleString();
+            document.getElementById('total-pure-self-pay').textContent = Math.round(finalTotalSelfPay).toLocaleString();
+
+            return usage;
+        }
+        
+        /**
+         * 更新區塊 III 的顯示內容
+         */
+        function updateMonthlyUsageUI(usageData) {
+            const container = document.getElementById('monthly-usage-content');
+            container.innerHTML = '';
+            
+            const keys = Object.keys(usageData).filter(k => usageData[k].weeklyCount > 0).sort(); // 按碼別排序
+            
+            if (keys.length === 0) {
+                container.innerHTML = '<p class="text-gray-500">請填寫排程以查看結果...</p>';
+                return;
+            }
+            
+            keys.forEach(codeId => {
+                const item = usageData[codeId];
+                const detail = item.codeDetail;
+                
+                let usageText = `${detail.id} - ${detail.name}: 總週支數 ${item.weeklyCount} 支`;
+                
+                if (item.monthlyCount > 0) {
+                    usageText += ` (月支數: ${item.monthlyCount} 支, 金額: ${Math.round(item.monthlyAmount).toLocaleString()} 元)`;
+                }
+                
+                const element = document.createElement('p');
+                element.className = item.codeDetail.subsidy ? 'text-gray-800' : 'text-red-600 font-semibold';
+                element.textContent = usageText;
+                container.appendChild(element);
+            });
+        }
+        
+        /**
+         * 處理區塊 V 照顧計畫描述輸入和最終文字稿更新的單獨函式
+         */
+        function updateCarePlanOutput(usageData) {
+            const outputTextarea = document.getElementById('final-care-plan-output');
+            let currentOutput = '';
+            
+            // 重新彙總整個文字稿
+            document.querySelectorAll('.freq-input').forEach(input => {
+                const codeId = input.id.replace('freq-', '');
+                const item = usageData[codeId];
+                
+                if (!item || item.monthlyCount === 0) return; // 確保碼別存在且有使用
+
+                const monthlyCount = item.monthlyCount;
+                const detail = item.codeDetail;
+                const desc = document.getElementById(`desc-${codeId}`).value;
+                const freq = input.value;
+                
+                // 更新單行輸出顯示
+                const outputDiv = document.getElementById(`output-${codeId}`);
+                if (outputDiv) {
+                     if (freq || desc) {
+                        outputDiv.textContent = `${detail.id}*${monthlyCount} (${freq}${freq && desc ? '。' : ''}${desc})`;
+                     } else {
+                        outputDiv.textContent = '';
+                     }
+                }
+
+                // 彙總最終文字稿
+                if (freq || desc) {
+                    currentOutput += `${detail.id}*${monthlyCount} (${freq}${freq && desc ? '。' : ''}${desc})\n`;
+                }
+            });
+            
+            outputTextarea.value = currentOutput.trim();
+        }
+        
+        /**
+         * 更新區塊 V 的照顧計畫描述輸入區
+         */
+        function updateCarePlanInputs(usageData) {
+            const inputContainer = document.getElementById('dynamic-plan-inputs');
+            inputContainer.innerHTML = '';
+            
+            const keys = Object.keys(usageData).filter(k => usageData[k].weeklyCount > 0).sort();
+
+            if (keys.length === 0) {
+                document.getElementById('final-care-plan-output').value = '請先完成排程填寫。';
+                return;
+            }
+
+            keys.forEach(codeId => {
+                const item = usageData[codeId];
+                if (item.monthlyCount === 0) return;
+
+                const detail = item.codeDetail;
+                const monthlyCount = item.monthlyCount;
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'p-3 border border-gray-200 rounded-lg bg-gray-50';
+                wrapper.innerHTML = `
+                    <p class="font-semibold text-sm mb-2">${detail.id} * ${monthlyCount} 支</p>
+                    <div class="space-y-2">
+                        <input type="text" id="freq-${codeId}" placeholder="填入使用頻率 (例如：一週五天，周一到週五)" class="w-full p-2 border rounded-lg text-xs freq-input">
+                        <input type="text" id="desc-${codeId}" placeholder="填入服務描述 (例如：協助個案換尿布)" class="w-full p-2 border rounded-lg text-xs desc-input">
+                    </div>
+                    <div id="output-${codeId}" class="mt-2 text-sm text-indigo-700"></div>
+                `;
+
+                // 監聽輸入並更新輸出
+                const updateHandler = () => updateCarePlanOutput(usageData); // 使用獨立函式
+                
+                wrapper.querySelector('.freq-input').oninput = updateHandler;
+                wrapper.querySelector('.desc-input').oninput = updateHandler;
+
+                inputContainer.appendChild(wrapper);
+            });
+            
+            // 確保輸出區有預設值
+            updateCarePlanOutput(usageData);
+        }
+
+        /**
+         * 整合更新所有 UI 區塊 (必須在排程改變時呼叫)
+         */
+        function updateAllUI() {
+            // 1. 執行核心計算
+            const usageData = calculateAllUsage(); 
+            
+            // 2. 更新區塊 III 統計
+            updateMonthlyUsageUI(usageData);
+            
+            // 3. 更新區塊 V 輸出
+            updateCarePlanInputs(usageData);
+        }
+
+        // =========================================================================
+        // 3. UI 互動與組件生成 (Day Cell / Service Group) - 略過重複程式碼
+        // =========================================================================
+        
+        /**
+         * 處理時間輸入格式 (4 位數字轉 HH:MM)
+         */
+        function handleTimeInputFormatting(event) {
+            let input = event.target;
+            let value = input.value.replace(/[^0-9]/g, ''); 
+
+            const parts = input.id.split('-');
+            const timeslotId = parts[parts.length - 2];
+            const dayIndex = parts[parts.length - 1];
+            
+            const startTimeInput = document.getElementById(`start-time-${timeslotId}-${dayIndex}`);
+            const isTimeInput = input.classList.contains('start-time-input');
+            
+            if (value.length > 4) value = value.substring(0, 4);
+
+            if (event.type === 'input') {
+                if (value.length >= 2) {
+                    const formattedValue = value.substring(0, 2) + ':' + value.substring(2);
+                    if (formattedValue.length <= 5) {
+                         input.value = formattedValue;
+                    } else {
+                         input.value = value.substring(0, 2) + ':' + value.substring(2, 4);
+                    }
+                } else if (value.length < 2) {
+                    input.value = value;
+                }
+            }
+
+            // 失去焦點時進行最終驗證和計算
+            if (event.type === 'blur' || event.type === 'input') {
+                
+                if (isTimeInput && event.type === 'blur') {
+                    let formattedValue = input.value.replace(':', '');
+                    if (formattedValue.length === 4) {
+                        let hours = parseInt(formattedValue.substring(0, 2));
+                        let minutes = parseInt(formattedValue.substring(2, 4));
+                        
+                        if (isNaN(hours) || hours < 0 || hours > 23 || isNaN(minutes) || minutes < 0 || minutes > 59) {
+                            input.value = ''; 
+                        } else {
+                            input.value = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+                        }
+                    } else if (formattedValue.length > 0) {
+                        input.value = '';
+                    }
+                }
+                
+                const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/; 
+                const isStartTimeValid = startTimeInput && timeRegex.test(startTimeInput.value);
+                
+                if (isTimeInput || isStartTimeValid) { 
+                    calculateEndTime(timeslotId, dayIndex);
+                }
+            }
+            
+            // 任何排程輸入都需要觸發總計算
+            updateAllUI();
+        }
+
+        /**
+         * 根據起始時間和時長，計算結束時間
+         */
+        function calculateEndTime(timeslotId, dayIndex) {
+            const startTimeInput = document.getElementById(`start-time-${timeslotId}-${dayIndex}`);
+            const durationInput = document.getElementById(`duration-input-${timeslotId}-${dayIndex}`);
+            const endTimeInput = document.getElementById(`end-time-${timeslotId}-${dayIndex}`);
+            
+            if (!startTimeInput || !durationInput || !endTimeInput) return;
+
+            const startTimeValue = startTimeInput.value;
+            const durationMinutes = parseInt(durationInput.value) || 0;
+            
+            const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/; 
+
+            if (!timeRegex.test(startTimeValue) || durationMinutes <= 0) {
+                endTimeInput.value = '';
+                return;
+            }
+
+            const [hours, minutes] = startTimeValue.split(':').map(Number);
+            
+            const startDate = new Date();
+            startDate.setHours(hours, minutes, 0, 0); 
+
+            // 增加時長
+            const endDate = new Date(startDate.getTime() + durationMinutes * 60000);
+
+            const endHours = String(endDate.getHours()).padStart(2, '0');
+            const endMinutes = String(endDate.getMinutes()).padStart(2, '0');
+
+            endTimeInput.value = `${endHours}:${endMinutes}`;
+        }
+        
+        /**
+         * 根據使用者屬性過濾服務碼別 
+         */
+        function getFilteredCodes(query = '') {
+            const currentAttribute = document.querySelector('input[name="attribute"]:checked').value;
+            const lowerQuery = query.toLowerCase();
+
+            const filteredCodes = SERVICE_CODES.filter(code => {
+                let meetsAttribute = false;
+
+                if (currentAttribute === '獨居') {
+                    meetsAttribute = code.canUseSolo;
+                } else if (currentAttribute === '一般') {
+                    meetsAttribute = code.canUseGeneral;
+                } else if (currentAttribute === '已申請外看') {
+                    meetsAttribute = code.canUseForeign;
+                }
+
+                // 檢查查詢字串是否匹配
+                const matchesQuery = !query || code.id.toLowerCase().includes(lowerQuery) || code.name.toLowerCase().includes(lowerQuery);
+                
+                return meetsAttribute && matchesQuery;
+            });
+            return filteredCodes.sort((a, b) => a.id.localeCompare(b.id));
+        }
+
+        // -------------------------------------------------------------
+        // 組層級操作邏輯 (Layer 4)
+        // -------------------------------------------------------------
+
+        let currentCopiedGroupDataLayer4 = null; // 專門用於 Layer 4 的複製數據
+
+        function getServiceGroupData(groupElement) {
+            return {
+                codeId: groupElement.querySelector('.code-hidden-input').value,
+                codeName: groupElement.querySelector('.code-text-input').value,
+                count: groupElement.querySelector('input[type="number"]').value
+            };
+        }
+
+        function clearServiceGroup(groupElement) {
+            groupElement.querySelector('.code-hidden-input').value = '';
+            groupElement.querySelector('.code-text-input').value = '';
+            
+            const countInput = groupElement.querySelector('input[type="number"]');
+            countInput.value = '';
+            countInput.removeAttribute('readonly'); 
+            countInput.classList.remove('bg-gray-200');
+            
+            updateCopyStatus(`服務組已清空。`, 'clear');
+        }
+
+        function copyGroup(groupElement) {
+            currentCopiedGroupDataLayer4 = getServiceGroupData(groupElement);
+            updateCopyStatus(`已複製服務組：${currentCopiedGroupDataLayer4.codeName || currentCopiedGroupDataLayer4.codeId} x ${currentCopiedGroupDataLayer4.count} 支`, 'copy');
+        }
+
+        function pasteGroup(groupElement) {
+            if (!currentCopiedGroupDataLayer4) return;
+            
+            const codeId = currentCopiedGroupDataLayer4.codeId;
+            const codeDetail = SERVICE_CODES.find(c => c.id === codeId);
+            const countInput = groupElement.querySelector('input[type="number"]');
+            
+            groupElement.querySelector('.code-hidden-input').value = codeId;
+            groupElement.querySelector('.code-text-input').value = currentCopiedGroupDataLayer4.codeName;
+            
+            // 貼上時應用防呆鎖定
+            if (codeDetail && codeDetail.singleUse) {
+                countInput.value = '1';
+                countInput.setAttribute('readonly', 'readonly');
+                countInput.classList.add('bg-gray-200');
+            } else {
+                countInput.value = currentCopiedGroupDataLayer4.count;
+                countInput.removeAttribute('readonly');
+                countInput.classList.remove('bg-gray-200');
+            }
+            
+            updateCopyStatus(`已貼上服務組：${currentCopiedGroupDataLayer4.codeName || currentCopiedGroupDataLayer4.codeId}！`, 'paste');
+        }
+
+        /**
+         * 處理碼別選中事件 (實現支數鎖定防呆)
+         */
+        function handleCodeSelection(searchInput, hiddenInput, countInput, code) {
+            searchInput.value = `${code.id} - ${code.name}`;
+            hiddenInput.value = code.id;
+
+            // *** 防呆機制: 單一時段只能使用一次的碼別，支數鎖定為 1 ***
+            if (code.singleUse) {
+                countInput.value = '1';
+                countInput.setAttribute('readonly', 'readonly');
+                countInput.classList.add('bg-gray-200');
+            } else {
+                // 如果切換到非單次使用碼別，則解除鎖定
+                countInput.removeAttribute('readonly');
+                countInput.classList.remove('bg-gray-200');
+                countInput.value = countInput.value || '1'; // 確保解除鎖定後有一個預設值
+            }
+            // ********************************************************
+            
+            // 隱藏結果
+            const resultsDiv = searchInput.closest('.code-search-wrapper').querySelector('.search-results');
+            resultsDiv.classList.add('hidden');
+            updateScheduleFiltering(document.querySelector('input[name="attribute"]:checked').value);
+            
+            // 觸發總計算
+            updateAllUI(); 
+        }
+
+        /**
+         * 建立可搜索的碼別輸入框
+         */
+        function createSearchableDropdown(timeslotId, dayIndex, groupIndex, initialCodeId = '', initialCodeName = '') {
+            const searchWrapper = document.createElement('div');
+            searchWrapper.className = 'relative code-search-wrapper';
+            
+            const searchInput = document.createElement('input');
+            searchInput.type = 'text';
+            searchInput.className = 'w-full text-sm rounded-lg border border-indigo-300 p-1 focus:ring-indigo-500 focus:border-indigo-500 code-text-input';
+            searchInput.placeholder = '服務碼別 (如 BA02)';
+            searchInput.autocomplete = 'off';
+            searchInput.value = initialCodeName;
+
+            const hiddenInput = document.createElement('input');
+            hiddenInput.type = 'hidden';
+            hiddenInput.className = 'code-hidden-input';
+            hiddenInput.value = initialCodeId;
+            hiddenInput.name = `service_code_${timeslotId}_${dayIndex}_${groupIndex}`; 
+
+            const resultsDiv = document.createElement('div');
+            resultsDiv.className = 'search-results hidden';
+            
+            let countInput;
+            
+            searchInput.oninput = () => {
+                const query = searchInput.value;
+                resultsDiv.innerHTML = '';
+                
+                // 必須找到對應的 countInput
+                if (!countInput) {
+                    const group = searchInput.closest('.service-group');
+                    if(group) {
+                         countInput = group.querySelector('input[type="number"]');
+                    } else {
+                        return; 
+                    }
+                }
+
+                if (query.length > 0) {
+                    const filteredCodes = getFilteredCodes(query);
+                    if (filteredCodes.length > 0) {
+                        filteredCodes.slice(0, 10).forEach(code => {
+                            const resultItem = document.createElement('div');
+                            const isZF = code.id.startsWith('ZF');
+                            resultItem.className = isZF ? 'code-zf' : '';
+                            resultItem.textContent = `${isZF ? '🚨' : ''} ${code.id} - ${code.name}`;
+                            
+                            resultItem.onclick = () => {
+                                handleCodeSelection(searchInput, hiddenInput, countInput, code);
+                            };
+                            resultsDiv.appendChild(resultItem);
+                        });
+                        resultsDiv.classList.remove('hidden');
+                    } else {
+                        resultsDiv.classList.add('hidden');
+                    }
+                } else {
+                    resultsDiv.classList.add('hidden');
+                }
+            };
+            
+            searchInput.onblur = () => { setTimeout(() => resultsDiv.classList.add('hidden'), 200); };
+            searchInput.onfocus = () => { if (searchInput.value) searchInput.oninput(); };
+
+            searchWrapper.appendChild(searchInput);
+            searchWrapper.appendChild(hiddenInput);
+            searchWrapper.appendChild(resultsDiv);
+            
+            return searchWrapper;
+        }
+
+        // 產生單一服務碼別及支數的輸入組
+        function createServiceGroup(timeslotId, dayIndex, groupIndex, codeId = '', count = '', codeName = '') {
+             const wrapper = document.createElement('div');
+             wrapper.className = 'service-group relative flex flex-col space-y-1 mb-2 border-b border-gray-200 pt-5 pb-2';
+             wrapper.setAttribute('data-group-index', groupIndex);
+             
+             // --- 組層級控制按鈕 ---
+             const controls = document.createElement('div');
+             controls.className = 'group-controls absolute top-[-2px] left-0 right-0 flex justify-between px-1';
+             
+             // 左側: 複製/空白
+             const leftControls = document.createElement('div');
+             leftControls.className = 'flex gap-1';
+             
+             const copyBtn = document.createElement('button');
+             copyBtn.type = 'button';
+             copyBtn.textContent = '複製';
+             copyBtn.className = 'text-xs px-2 py-0.5 bg-blue-100 text-blue-700 rounded-md hover:bg-blue-200 transition';
+             copyBtn.onclick = () => copyGroup(wrapper);
+             leftControls.appendChild(copyBtn);
+             
+             const clearBtn = document.createElement('button');
+             clearBtn.type = 'button';
+             clearBtn.textContent = '空白';
+             clearBtn.className = 'text-xs px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-md hover:bg-yellow-200 transition';
+             clearBtn.onclick = () => { clearServiceGroup(wrapper); updateAllUI(); };
+             leftControls.appendChild(clearBtn);
+
+             // 右側: 貼上/移除
+             const rightControls = document.createElement('div');
+             rightControls.className = 'flex gap-1';
+             
+             const pasteBtn = document.createElement('button');
+             pasteBtn.type = 'button';
+             pasteBtn.textContent = '貼上';
+             pasteBtn.className = 'text-xs px-2 py-0.5 bg-green-100 text-green-700 rounded-md hover:bg-green-200 transition';
+             pasteBtn.onclick = () => { pasteGroup(wrapper); updateAllUI(); };
+             rightControls.appendChild(pasteBtn);
+             
+             const removeBtn = document.createElement('button');
+             removeBtn.type = 'button';
+             removeBtn.textContent = '移除';
+             removeBtn.className = 'text-xs px-2 py-0.5 bg-red-100 text-red-700 rounded-md hover:bg-red-200 transition';
+             removeBtn.onclick = () => { wrapper.remove(); updateAllUI(); };
+             rightControls.appendChild(removeBtn);
+
+             controls.appendChild(leftControls);
+             controls.appendChild(rightControls);
+             wrapper.appendChild(controls);
+             
+             // 1. 碼別搜索輸入框 
+             const searchDropdown = createSearchableDropdown(timeslotId, dayIndex, groupIndex, codeId, codeName);
+             
+             // 2. 支數輸入
+             const countInput = document.createElement('input');
+             countInput.type = 'number';
+             countInput.className = 'w-full text-sm rounded-lg border border-indigo-300 p-1 text-center service-count-input';
+             countInput.placeholder = '支數';
+             countInput.value = count;
+             countInput.min = "0";
+             countInput.name = `service_count_${timeslotId}_${dayIndex}_${groupIndex}`;
+             countInput.oninput = updateAllUI; // 增加計算觸發
+             countInput.onblur = updateAllUI; // 增加計算觸發
+             
+             // 檢查是否需要鎖定支數 (初始化時的防呆)
+             const codeDetail = SERVICE_CODES.find(c => c.id === codeId);
+             if (codeDetail && codeDetail.singleUse) {
+                 countInput.setAttribute('readonly', 'readonly');
+                 countInput.classList.add('bg-gray-200');
+             }
+
+             wrapper.appendChild(searchDropdown);
+             wrapper.appendChild(countInput);
+
+             return wrapper;
+        }
+
+        // 產生新增碼別按鈕
+        function createAddCodeButton(timeslotId, dayIndex) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = '+ 增加碼別';
+            btn.className = 'mt-2 w-full px-2 py-1 text-xs bg-indigo-100 text-indigo-700 rounded-md hover:bg-indigo-200 transition';
+            btn.onclick = () => {
+                const container = document.getElementById(`service-container-${timeslotId}-${dayIndex}`);
+                const groupIndex = container.querySelectorAll('.service-group').length;
+                container.appendChild(createServiceGroup(timeslotId, dayIndex, groupIndex)); 
+                updateAllUI(); // 增加碼別後觸發計算
+            };
+            return btn;
+        }
+
+        // 產生單一天的服務輸入單元格
+        function createDayCell(timeslotId, dayIndex, initialTime = '', initialDuration = '', initialServices = []) {
+            const dayCell = document.createElement('td');
+            dayCell.className = 'border border-gray-300 p-2 relative';
+            dayCell.id = `day-cell-${timeslotId}-${dayIndex}`;
+
+            // 1. 時間起迄輸入
+            const [startTime, endTime] = initialTime.split('-');
+            const timeDurationHTML = `
+                <div class="space-y-1 mb-2 border-b pb-2">
+                    <input type="text" class="time-input border border-indigo-300 rounded-lg start-time-input" placeholder="起始時間 __:__" value="${startTime || ''}" 
+                           id="start-time-${timeslotId}-${dayIndex}" maxlength="5" oninput="handleTimeInputFormatting(event)" onblur="handleTimeInputFormatting(event)">
+                    <input type="text" class="time-input border border-indigo-300 rounded-lg bg-gray-200 text-gray-700" placeholder="結束時間 __:__" 
+                           value="${endTime || ''}" id="end-time-${timeslotId}-${dayIndex}" readonly>
+                </div>
+            `;
+            
+            // 2. 服務時長輸入 (oninput 觸發結束時間計算)
+            const durationInputHTML = `
+                <input type="number" class="w-full text-sm rounded-lg border border-indigo-300 p-1 text-center font-semibold mb-2" 
+                       placeholder="服務時長 (分)" value="${initialDuration || ''}" id="duration-input-${timeslotId}-${dayIndex}" min="0" 
+                       oninput="calculateEndTime('${timeslotId}', '${dayIndex}')" onblur="calculateEndTime('${timeslotId}', '${dayIndex}')">
+            `;
+            
+            const serviceContainer = document.createElement('div');
+            serviceContainer.id = `service-container-${timeslotId}-${dayIndex}`;
+            serviceContainer.className = 'border-t pt-2 mt-2';
+
+            dayCell.innerHTML += timeDurationHTML;
+            dayCell.innerHTML += durationInputHTML;
+            dayCell.appendChild(serviceContainer);
+
+            // 載入初始服務
+            if (initialServices && initialServices.length > 0) {
+                initialServices.forEach((service, groupIndex) => {
+                     const codeDetail = SERVICE_CODES.find(c => c.id === service.codeId);
+                     const codeName = codeDetail ? `${codeDetail.id} - ${codeDetail.name}` : '';
+                     serviceContainer.appendChild(createServiceGroup(timeslotId, dayIndex, groupIndex, service.codeId, service.count, codeName));
+                });
+            } else {
+                serviceContainer.appendChild(createServiceGroup(timeslotId, dayIndex, 0));
+            }
+
+            // 新增碼別按鈕
+            dayCell.appendChild(createAddCodeButton(timeslotId, dayIndex));
+            
+            // 初始計算結束時間
+            if (startTime && initialDuration) {
+                calculateEndTime(timeslotId, dayIndex);
+            }
+
+            return dayCell;
+        }
+
+        /**
+         * 重新排序所有時段的編號
+         */
+        function renumberTimeslots() {
+            const rows = document.getElementById('schedule-body').querySelectorAll('tr');
+            timeslotIndex = 0; // 重置索引
+            rows.forEach((row, index) => {
+                const newIndex = index + 1;
+                timeslotIndex = newIndex; // 更新全局索引
+                
+                const stickyCell = row.querySelector('.sticky-col');
+                if (stickyCell) {
+                    // 更新顯示的編號
+                    stickyCell.innerHTML = `
+                        <div class="flex flex-col space-y-1 p-1 font-bold">
+                            時段 ${newIndex}
+                            <button type="button" class="text-xs text-red-500 hover:text-red-700 mt-2" onclick="removeTimeslot('${row.id}')">x 移除時段</button>
+                        </div>
+                    `;
+                }
+            });
+        }
+        
+        /**
+         * 移除時段並重新編號
+         */
+        function removeTimeslot(rowId) {
+             const row = document.getElementById(rowId);
+             if(row) {
+                 row.remove();
+                 renumberTimeslots();
+                 updateAllUI(); // 移除時段後觸發計算
+             }
+        }
+        
+        // 產生一整個時段的排程列
+        function createTimeslotRow(index, initialTime = '', initialData = {}) {
+            const timeslotId = `ts-${index}`;
+            const row = document.createElement('tr');
+            row.id = `timeslot-row-${timeslotId}`;
+            row.className = 'hover:bg-gray-50';
+
+            // ------------------ 側邊欄: 時段編號 ------------------
+            const stickyCell = document.createElement('td');
+            stickyCell.className = 'sticky-col border border-gray-300 p-2 bg-indigo-50';
+            
+            stickyCell.innerHTML = `
+                <div class="flex flex-col space-y-1 p-1 font-bold">
+                    時段 ${index}
+                    <button type="button" class="text-xs text-red-500 hover:text-red-700 mt-2" onclick="removeTimeslot('timeslot-row-${timeslotId}')">x 移除時段</button>
+                </div>
+            `;
+            row.appendChild(stickyCell);
+
+            // ------------------ 服務輸入單元格 (7 天) ------------------
+            DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                const dayData = initialData[dayIndex] || {};
+                
+                const dayCell = createDayCell(
+                    timeslotId, 
+                    dayIndex, 
+                    dayData.time || initialTime, // 每個日期的時間可能不同
+                    dayData.duration || '',
+                    dayData.services || []
+                );
+                row.appendChild(dayCell);
+            });
+            
+            return row;
+        }
+
+        // --- Q4: 定義測試碼別數據 ---
+        const TEST_SCHEDULE_DATA = [
+            { // 時段 1
+                time: '11:30-13:30', duration: '120',
+                days: {
+                    0: { services: [{ codeId: 'BA02', count: '1' }, { codeId: 'BA05', count: '1' }, { codeId: 'BA20', count: '2' }] }, // 星期一
+                    1: { services: [{ codeId: 'BA02', count: '1' }, { codeId: 'BA05', count: '1' }, { codeId: 'BA20', count: '2' }] }, // 星期二
+                    2: { services: [{ codeId: 'BA02', count: '1' }, { codeId: 'BA05', count: '1' }, { codeId: 'BA20', count: '2' }] }, // 星期三
+                    3: { services: [{ codeId: 'BA02', count: '1' }, { codeId: 'BA05', count: '1' }, { codeId: 'BA20', count: '2' }] }, // 星期四
+                    4: { services: [{ codeId: 'BA02', count: '1' }, { codeId: 'BA05', count: '1' }, { codeId: 'BA20', count: '2' }] }, // 星期五
+                    5: { services: [{ codeId: 'BA02', count: '1' }, { codeId: 'BA05', count: '1' }, { codeId: 'BA20', count: '2' }] }, // 星期六
+                    // 星期日 (6) 留空
+                }
+            },
+            { // 時段 2
+                time: '18:30-19:00', duration: '30',
+                days: {
+                    0: { services: [{ codeId: 'BA16-1', count: '1' }] },
+                    1: { services: [{ codeId: 'BA16-1', count: '1' }] },
+                    2: { services: [{ codeId: 'BA16-1', count: '1' }] },
+                    3: { services: [{ codeId: 'BA16-1', count: '1' }] },
+                    4: { services: [{ codeId: 'BA16-1', count: '1' }] },
+                    5: { services: [{ codeId: 'BA16-1', count: '1' }] },
+                    // 星期日 (6) 留空
+                }
+            }
+        ];
+
+        /**
+         * 載入測試碼別 (Q3/Q4 實現)
+         */
+        function loadTestSchedule() {
+            const scheduleBody = document.getElementById('schedule-body');
+            
+            // 清空現有排程
+            scheduleBody.innerHTML = '';
+            timeslotIndex = 0; // 重置時段索引
+
+            // 載入測試數據
+            TEST_SCHEDULE_DATA.forEach(ts => {
+                 // 重新整理為 createTimeslotRow 接受的格式
+                const initialData = {};
+                for (let i = 0; i < 7; i++) {
+                    initialData[i] = ts.days[i] ? 
+                        { 
+                            time: ts.time.split('-')[0], 
+                            duration: ts.duration, 
+                            services: ts.days[i].services 
+                        } 
+                        : {}; // 如果該天沒有數據，則為空對象
+                }
+                
+                scheduleBody.appendChild(createTimeslotRow(++timeslotIndex, ts.time.split('-')[0], initialData));
+            });
+
+            renumberTimeslots();
+            updateAllUI();
+            updateCopyStatus('已載入測試碼別排程！', 'paste');
+        }
+
+
+        // =========================================================================
+        // 4. 報表生成與下載邏輯 (區塊 V-2)
+        // =========================================================================
+
+        /**
+         * 收集排程數據，結構化為報表格式
+         */
+        function getScheduleReportData() {
+            const reportData = []; // 存儲每個時段的詳細數據
+            
+            document.querySelectorAll('#schedule-body > tr').forEach(row => {
+                const timeslotNumMatch = row.querySelector('.sticky-col').textContent.match(/時段 (\d+)/);
+                if (!timeslotNumMatch) return;
+                const timeslotNum = timeslotNumMatch[1];
+                const currentTimeslotId = `ts-${timeslotNum}`;
+                
+                const timeslotData = {
+                    timeslot: `時段 ${timeslotNum}`,
+                    days: [] 
+                };
+
+                // 找到這個時段內，所有天數中最大的服務碼別數量
+                let maxServicesInTimeslot = 0;
+                DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                    const currentDayCell = document.getElementById(`day-cell-${currentTimeslotId}-${dayIndex}`);
+                    if (!currentDayCell) return;
+                    
+                    const servicesCount = currentDayCell.querySelectorAll('.service-group').length;
+                    if (servicesCount > maxServicesInTimeslot) {
+                        maxServicesInTimeslot = servicesCount;
+                    }
+                });
+
+                // 收集每天的數據
+                DAYS_OF_WEEK.forEach((dayName, dayIndex) => {
+                    const currentDayCell = document.getElementById(`day-cell-${currentTimeslotId}-${dayIndex}`);
+                    if (!currentDayCell) return;
+
+                    const startTime = currentDayCell.querySelector('.start-time-input').value;
+                    const endTime = currentDayCell.querySelector('#end-time-' + currentTimeslotId + '-' + dayIndex).value;
+                    const duration = currentDayCell.querySelector('#duration-input-' + currentTimeslotId + '-' + dayIndex).value;
+                    
+                    const services = [];
+                    currentDayCell.querySelectorAll('.service-group').forEach(group => {
+                        const codeId = group.querySelector('.code-hidden-input').value;
+                        const count = parseInt(group.querySelector('input[type="number"]').value) || 0;
+                        const codeDetail = SERVICE_CODES.find(c => c.id === codeId);
+
+                        if (codeId && count) {
+                            services.push({
+                                codeId,
+                                codeName: codeDetail ? codeDetail.name : '',
+                                count: parseInt(count)
+                            });
+                        }
+                    });
+
+                    timeslotData.days.push({
+                        dayName,
+                        timeRange: startTime && endTime ? `${startTime}-${endTime}` : '',
+                        duration: duration,
+                        services: services,
+                        maxServices: maxServicesInTimeslot 
+                    });
+                });
+                reportData.push(timeslotData);
+            });
+
+            return reportData;
+        }
+        
+        /**
+         * 將排程數據轉換為 HTML 報表表格 (水平結構，符合圖示)
+         */
+        function generateReportTableHTML(reportData, isFamilyVersion) {
+            let html = '<table id="generated-report" class="w-full report-table border-collapse">';
+            
+            // --- Header Row: Days of Week ---
+            html += '<thead><tr>';
+            html += `<th class="p-2 border bg-gray-300 w-[150px]">服務標籤</th>`; // Label Column Header
+
+            DAYS_OF_WEEK.forEach(day => {
+                html += `<th class="p-2 border bg-gray-300">${day}</th>`;
+            });
+            html += '</tr></thead>';
+
+            // --- Body Rows (Metadata and Services) ---
+            html += '<tbody>';
+            
+            reportData.forEach((timeslotData, timeslotIndex) => {
+                const tsId = `ts${timeslotIndex}`;
+                
+                // --- 1. 時段 Row ---
+                html += `<tr class="bg-indigo-50"><td class="p-2 border fixed-label">時段</td>`;
+                DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                    html += `<td class="p-2 border font-bold">${timeslotData.timeslot}</td>`;
+                });
+                html += '</tr>';
+
+                // --- 2. 時間 Row ---
+                html += `<tr><td class="p-2 border fixed-label">時間</td>`;
+                DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                    html += `<td class="p-2 border text-xs">${timeslotData.days[dayIndex].timeRange}</td>`;
+                });
+                html += '</tr>';
+
+                // --- 3. 時長 (分) Row ---
+                html += `<tr><td class="p-2 border fixed-label">時長 (分)</td>`;
+                DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                    html += `<td class="p-2 border text-xs">${timeslotData.days[dayIndex].duration}</td>`;
+                });
+                html += '</tr>';
+
+                // --- 4. 居服員 Row (Family only) ---
+                if (isFamilyVersion) {
+                    html += `<tr><td class="p-2 border fixed-label bg-green-100">居服員</td>`;
+                    DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                        const inputId = `${tsId}-cg-${dayIndex}`;
+                        // 修正：使用 textarea 進行文字換行，並綁定 autoResizeTextarea
+                        html += `<td class="p-1 border bg-green-50"><textarea id="${inputId}" class="report-input report-textarea report-caregiver-input" placeholder="居服員姓名" oninput="autoResizeTextarea(this)"></textarea></td>`;
+                    });
+                    html += '</tr>';
+
+                    // --- 5. 服務內容 Row (Family only) ---
+                    html += `<tr><td class="p-2 border fixed-label bg-green-100">服務內容</td>`;
+                    DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                        const inputId = `${tsId}-sc-${dayIndex}`;
+                        // 修正：使用 textarea 進行文字換行，並綁定 autoResizeTextarea
+                        html += `<td class="p-1 border bg-green-50"><textarea id="${inputId}" class="report-input report-textarea report-summary-input" placeholder="服務內容摘要" oninput="autoResizeTextarea(this)"></textarea></td>`;
+                    });
+                    html += '</tr>';
+                }
+                
+                // --- 6. 服務碼別 Rows ---
+                const maxServices = timeslotData.days[0].maxServices || 1; 
+
+                for (let serviceRowIndex = 0; serviceRowIndex < maxServices; serviceRowIndex++) {
+                    html += `<tr><td class="p-2 border fixed-label text-xs">服務碼別 ${serviceRowIndex + 1}</td>`;
+                    
+                    DAYS_OF_WEEK.forEach((_, dayIndex) => {
+                        const day = timeslotData.days[dayIndex];
+                        const service = day.services[serviceRowIndex];
+                        
+                        let cellContent = '';
+
+                        if (service) {
+                            cellContent = `<span class="font-semibold">${service.codeId}</span> x ${service.count} 支<br><span class="text-xs text-gray-600">${service.codeName}</span>`;
+                        } else if (serviceRowIndex === 0) {
+                            cellContent = '---'; 
+                        }
+                        
+                        html += `<td class="p-2 border text-center text-xs">${cellContent}</td>`;
+                    });
+
+                    html += '</tr>';
+                }
+            });
+
+            html += '</tbody>';
+            html += '</table>';
+
+            return html;
+        }
+        
+        /**
+         * 生成 A4 尺寸的列印/截圖內容的 DOM 元素 (用於 PDF/JPG 輸出)
+         */
+        function generatePrintableTable(type) {
+            const reportData = getScheduleReportData();
+            const isFamily = type === 'family';
+            
+            // 1. 生成報表 HTML (包含 textarea)
+            const tableHTML = generateReportTableHTML(reportData, isFamily);
+            const previewContainer = document.getElementById('report-preview');
+            
+            // 2. 創建一個臨時代理元素來獲取表格的當前狀態 (包括填寫的值)
+            const tempDiv = document.createElement('div');
+            tempDiv.innerHTML = tableHTML;
+
+            // 3. 複製表格並替換 textarea 為其值 (用於靜態輸出)
+            const clonedTable = tempDiv.querySelector('table').cloneNode(true);
+            
+            clonedTable.querySelectorAll('textarea').forEach(textarea => {
+                // 獲取預覽區當前填寫的值
+                const liveTextarea = previewContainer.querySelector(`#${textarea.id}`);
+                const value = liveTextarea ? liveTextarea.value : textarea.value;
+
+                const div = document.createElement('div');
+                div.textContent = value;
+                div.style.whiteSpace = 'pre-wrap'; // 保持換行和格式
+                div.style.textAlign = 'left';
+                div.style.fontSize = '8pt';
+
+                textarea.parentNode.replaceChild(div, textarea);
+            });
+            
+            // 4. 包裝成 A4 尺寸的容器
+            const printContainer = document.createElement('div');
+            printContainer.className = 'print-container';
+            printContainer.style.width = '190mm'; 
+            printContainer.style.margin = '0 auto';
+            printContainer.style.padding = '10px';
+            
+            printContainer.innerHTML += `<h1 style="text-align:center; font-size:16pt;">長照服務週排程報表 (${type === 'unit' ? '單位版' : '家屬版'})</h1>`;
+            printContainer.appendChild(clonedTable);
+            
+            return printContainer;
+        }
+
+        // =========================================================================
+        // 5. 報表下載邏輯 (修正 CSV 讀取輸入框)
+        // =========================================================================
+        
+        /**
+         * Q1 修正: 自動調整 textarea 高度以適應內容
+         */
+        function autoResizeTextarea(element) {
+            if (element) {
+                element.style.height = 'auto'; // Reset height
+                element.style.height = element.scrollHeight + 'px'; // Set new height
+            }
+        }
+
+        /**
+         * 顯示報表預覽
+         */
+        function displayReport(type) {
+            // 確保先執行計算，才能拿到最新的 usageData
+            const usageData = calculateAllUsage();
+            
+            const reportData = getScheduleReportData();
+            
+            const isFamily = type === 'family';
+            const html = generateReportTableHTML(reportData, isFamily);
+            document.getElementById('report-preview').innerHTML = html;
+            updateCopyStatus(`已生成 ${type === 'unit' ? '單位版' : '家屬版'} 報表預覽。`, 'info');
+            
+            // Q1 修正：在生成表格後，自動調整所有 textarea 的高度
+            document.querySelectorAll('.report-textarea').forEach(textarea => {
+                // 延遲一下，確保 DOM 渲染完成
+                setTimeout(() => autoResizeTextarea(textarea), 0); 
+            });
+        }
+        
+        /**
+         * 下載報表主函式
+         */
+        function downloadReport(type, format) {
+            const reportPreview = document.getElementById('report-preview');
+            if (!reportPreview.querySelector('table')) {
+                updateCopyStatus('請先生成表格預覽!', 'error');
+                return;
+            }
+
+            if (format === 'csv') {
+                // CSV 導出
+                const csvContent = convertPreviewTableToCSV(reportPreview);
+                
+                const blob = new Blob(["\ufeff" + csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.setAttribute('href', url);
+                link.setAttribute('download', `${type === 'unit' ? '單位版' : '家屬版'}_長照排程.csv`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                updateCopyStatus(`已開始下載 CSV 報表。`, 'paste');
+            } else if (format === 'jpg') {
+                // ** 修正: 下載 JPG 使用 A4 格式 (PDF 列印格式) **
+                updateCopyStatus(`正在截圖生成 JPG 報表 (A4 格式)...`, 'copy');
+                
+                const printContainer = generatePrintableTable(type);
+                
+                // 將臨時容器添加到 body (隱藏)
+                const tempWrapper = document.createElement('div');
+                tempWrapper.style.position = 'absolute';
+                tempWrapper.style.left = '-9999px';
+                tempWrapper.appendChild(printContainer);
+                document.body.appendChild(tempWrapper);
+                
+                // 執行截圖
+                html2canvas(printContainer, { 
+                    scale: 2, // 提高解析度
+                    useCORS: true,
+                    logging: false 
+                }).then(canvas => {
+                    const link = document.createElement('a');
+                    link.download = `${type === 'unit' ? '單位版' : '家屬版'}_長照排程.jpg`;
+                    link.href = canvas.toDataURL('image/jpeg', 0.9);
+                    link.click();
+                    updateCopyStatus(`JPG 報表下載完成。`, 'paste');
+                    document.body.removeChild(tempWrapper); // 移除臨時容器
+                }).catch(error => {
+                    console.error('JPG 截圖失敗:', error);
+                    updateCopyStatus('JPG 截圖失敗，請檢查瀏覽器設定。', 'error');
+                    document.body.removeChild(tempWrapper);
+                });
+
+            } else if (format === 'pdf') {
+                // PDF 輸出使用列印功能
+                updateCopyStatus(`正在準備 PDF 列印...`, 'copy');
+                
+                // 使用生成 A4 格式的內容
+                const printContainer = generatePrintableTable(type);
+                
+                const printWindow = window.open('', '', 'height=800,width=1000');
+                
+                printWindow.document.write('<html><head><title>長照服務排程報表</title>');
+                printWindow.document.write('<style>');
+                printWindow.document.write(`
+                    body { margin: 0; padding: 10mm; font-family: 'Noto Sans TC', sans-serif; }
+                    .print-container { width: 190mm; margin: 0 auto; }
+                    .report-table { font-size: 8pt; width: 100%; table-layout: fixed; border-collapse: collapse; }
+                    .report-table th, .report-table td { border: 1px solid #000; padding: 4px; vertical-align: top; }
+                    .report-table thead th { background-color: #f0f0f0; }
+                    .fixed-label { background-color: #f9f9f9; font-weight: bold; text-align: left; }
+                `);
+                printWindow.document.write('</style></head><body>');
+                
+                printWindow.document.write(printContainer.outerHTML);
+                printWindow.document.write('</body></html>');
+                
+                printWindow.document.close();
+                printWindow.focus();
+                
+                // 延遲列印以確保內容載入
+                setTimeout(() => {
+                    printWindow.print();
+                    printWindow.close();
+                }, 500); 
+
+            } else {
+                updateCopyStatus(`下載 ${format.toUpperCase()} 報表的功能尚未實作，請先使用 CSV 或 JPG。`, 'info');
+            }
+        }
+        
+        /**
+         * 轉換預覽區的 HTML Table (含 Input) 為 CSV
+         */
+        function convertPreviewTableToCSV(previewContainer) {
+            const table = previewContainer.querySelector('table');
+            if (!table) return "";
+            
+            const rows = table.querySelectorAll('tr');
+            let csv = [];
+
+            rows.forEach(row => {
+                const rowData = [];
+                row.querySelectorAll('th, td').forEach(cell => {
+                    let cellText;
+                    // 檢查是否存在輸入框 (居服員/服務內容) - 兼容 input 和 textarea
+                    const input = cell.querySelector('input, textarea');
+                    if (input) {
+                        // 讀取輸入框的值 (家屬版填寫的內容)
+                        cellText = input.value.trim().replace(/"/g, '""').replace(/\n/g, ' '); // 換行符替換成空格
+                    } else {
+                        // 讀取顯示的文字，並清理格式
+                        cellText = cell.innerText.trim().replace(/\s+/g, ' '); 
+                    }
+                    rowData.push(`"${cellText}"`); 
+                });
+                csv.push(rowData.join(','));
+            });
+            return csv.join('\n');
+        }
+        
+        // =========================================================================
+        // 5. 初始化與事件綁定
+        // =========================================================================
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const scheduleBody = document.getElementById('schedule-body');
+            const addTimeslotBtn = document.getElementById('add-timeslot-btn');
+            const cmsLevelInput = document.getElementById('cms-level');
+            const welfareStatusInput = document.getElementById('welfare-status');
+
+            // --- Q2: 取消初始測試碼別，只載入一個空時段 ---
+            scheduleBody.appendChild(createTimeslotRow(++timeslotIndex, '')); // 載入一個空時段
+
+            
+            // 2. 綁定事件
+            addTimeslotBtn.addEventListener('click', () => {
+                scheduleBody.appendChild(createTimeslotRow(++timeslotIndex, ''));
+                renumberTimeslots();
+                updateAllUI();
+            });
+
+            cmsLevelInput.onchange = updateAllUI;
+            welfareStatusInput.onchange = updateAllUI;
+            document.querySelectorAll('input[name="attribute"]').forEach(input => {
+                input.onchange = () => { updateScheduleFiltering(input.value); updateAllUI(); };
+            });
+
+
+            // 3. 初始設定
+            updateScheduleFiltering(document.querySelector('input[name="attribute"]:checked').value);
+            renumberTimeslots();
+            updateAllUI(); // 初始計算
+        });
+
+    </script>
+</body>
+</html>
